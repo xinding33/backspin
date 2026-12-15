@@ -31,7 +31,7 @@ public struct Version: Comparable, CustomStringConvertible {
 }
 
 public enum UpdateError: LocalizedError, Equatable {
-    case noDownload, httpStatus(Int), unzipFailed, badSignature, wrongVersion
+    case noDownload, httpStatus(Int), unzipFailed, badSignature, wrongVersion, notWritable(String)
 
     public var errorDescription: String? {
         switch self {
@@ -40,6 +40,7 @@ public enum UpdateError: LocalizedError, Equatable {
         case .unzipFailed: "The download couldn't be unzipped."
         case .badSignature: "The download isn't signed by Backspin's developer."
         case .wrongVersion: "The download isn't the version it should be."
+        case .notWritable(let path): "Backspin can't replace itself at \(path)."
         }
     }
 }
@@ -90,6 +91,8 @@ public enum Updater {
 
     /// Downloads `release` and installs it in place of `app`. Relaunch afterwards to run it.
     public static func install(_ release: Release, replacing app: URL) async throws {
+        // Before downloading anything that couldn't be put in place.
+        try checkReplaceable(app)
         let (zip, response) = try await URLSession.shared.download(from: release.download)
         defer { try? FileManager.default.removeItem(at: zip) }
         try check(response)
@@ -99,6 +102,7 @@ public enum Updater {
     /// Unzips Backspin.app from `zip`, checks that it's `version` and is signed to satisfy `app`'s
     /// designated requirement, then swaps it in for `app`.
     public static func install(zip: URL, version: Version, replacing app: URL) throws {
+        try checkReplaceable(app)
         let requirement = try designatedRequirement(of: app)
         let files = FileManager.default
         // On the same volume as the app, so the swap is a rename.
@@ -120,6 +124,15 @@ public enum Updater {
         else { throw UpdateError.wrongVersion }
 
         _ = try files.replaceItemAt(app, withItemAt: update)
+    }
+
+    /// Fails unless this user can swap another bundle in for `app`. A copy macOS runs from where it
+    /// was downloaded (App Translocation) is read-only, and so is one in a folder the user can't write to.
+    public static func checkReplaceable(_ app: URL) throws {
+        let files = FileManager.default
+        guard app.pathExtension == "app", files.isWritableFile(atPath: app.path),
+              files.isWritableFile(atPath: app.deletingLastPathComponent().path)
+        else { throw UpdateError.notWritable(app.path) }
     }
 
     /// Whether `app` is signed with a Developer ID, as releases are. Source builds aren't, and

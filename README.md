@@ -48,7 +48,7 @@ brew uninstall scrollflip
 
 - **Reverse Mouse Wheel**: pause or resume reversing
   - **Vertical**, **Horizontal**: choose which directions to reverse (both by default)
-- **Start at Login**: start Backspin when you log in, and relaunch it if it crashes
+- **Start at Login**: start Backspin when you log in, and relaunch it if it crashes. Backspin must be in a folder such as Applications: a copy opened straight from where it was downloaded runs from a temporary location, so it can't start at login or update itself.
 - **Hide Menu Bar Icon**: Backspin keeps running without an icon. Open Backspin again to bring the icon back.
 - **Check for Updates…**: see whether there's a newer release, and install it
 - **Install Updates Automatically**: check GitHub once a day and install new releases without asking (on by default)
@@ -96,7 +96,7 @@ To produce the same notarized ZIP locally, save notary credentials once with `xc
 
 ## AI disclosure
 
-Backspin's implementation and documentation were developed with AI assistance.
+Backspin's implementation, tests, and documentation were developed with AI assistance.
 
 ## License
 
