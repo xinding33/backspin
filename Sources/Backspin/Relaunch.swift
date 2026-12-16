@@ -5,6 +5,24 @@ import Foundation
 /// Not with `execv`: macOS 27 doesn't show the menu bar item of a process that has exec'd itself,
 /// so the restarted app would run with no icon.
 enum Relaunch {
+    /// When this process started, which `execv` doesn't change. Nil if the system won't say.
+    static var processStart: Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let time = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000)
+    }
+
+    /// When the file at `path` was created or last had its metadata changed (its ctime).
+    static func statusChanged(of path: String) -> Date? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let time = info.st_ctimespec
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
+    }
+
     /// Starts the new copy and exits this one, without running the app's quit handling, as `execv`
     /// didn't either. Returns only if it couldn't, with the reason.
     static func now(agentLabel: String) -> String {
