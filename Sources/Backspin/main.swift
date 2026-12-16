@@ -93,6 +93,19 @@ if flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
     exit(0)
 }
 
+// Backspin 1.4.0 and earlier exec'd the new copy after an update, which leaves it with no menu bar
+// icon on macOS 27. Restart once more so it gets one.
+if let start = Relaunch.processStart, let changed = Relaunch.statusChanged(of: executablePath),
+   ExecRecovery.shouldRestart(processStart: start, executableChanged: changed, now: Date(),
+                              lastRestart: defaults.object(forKey: "execRestartAt") as? Date) {
+    log("Started in place of an earlier copy, which hides the menu bar icon; restarting")
+    defaults.set(Date(), forKey: "execRestartAt")
+    // Saved before exiting, or the next copy wouldn't know this one already tried.
+    defaults.synchronize()
+    let reason = Relaunch.now(agentLabel: agent.label)
+    log("Couldn't restart: \(reason)")
+}
+
 /// Quits a running ScrollFlip, which would flip the wheel back, and takes over its settings
 /// and Start at Login. Does nothing once ScrollFlip is gone.
 func migrateFromScrollFlip() {

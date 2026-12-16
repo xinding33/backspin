@@ -96,7 +96,7 @@ To produce the same notarized ZIP locally, save notary credentials once with `xc
 
 ## AI disclosure
 
-Backspin's implementation and documentation were developed with AI assistance.
+Backspin's implementation, tests, and documentation were developed with AI assistance.
 
 ## License
 

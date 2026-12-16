@@ -219,3 +219,35 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(Updater.isDeveloperIDSigned(try makeApp(in: "installed", version: "1.3.0")))
     }
 }
+
+final class ExecRecoveryTests: XCTestCase {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testRestartsACopyAnEarlierOneExecdAfterAnUpdate() {
+        // 1.4.0 started at login, updated itself five seconds later and exec'd the new copy.
+        XCTAssertTrue(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start + 5, now: start + 6, lastRestart: nil))
+        // Even right after launch, which age alone wouldn't tell from a slow start.
+        XCTAssertTrue(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start + 0.5, now: start + 1, lastRestart: nil))
+    }
+
+    func testLeavesACopyOpenedNormallyAlone() {
+        XCTAssertFalse(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start - 86_400, now: start + 0.1, lastRestart: nil))
+        // However long it took to get going.
+        XCTAssertFalse(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start - 1, now: start + 60, lastRestart: nil))
+    }
+
+    func testDoesntRestartAgainSoonAfterTrying() {
+        XCTAssertFalse(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start + 5, now: start + 6, lastRestart: start + 3))
+        XCTAssertTrue(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start + 5, now: start + 6,
+            lastRestart: start + 6 - ExecRecovery.quietPeriod - 1))
+        // A clock that has gone backwards doesn't hold it off.
+        XCTAssertTrue(ExecRecovery.shouldRestart(
+            processStart: start, executableChanged: start + 5, now: start + 6, lastRestart: start + 3600))
+    }
+}
