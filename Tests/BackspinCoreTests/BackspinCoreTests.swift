@@ -52,8 +52,53 @@ final class MigrationTests: XCTestCase {
         XCTAssertEqual(plist["ProgramArguments"] as? [String], ["/Applications/Backspin.app/Contents/MacOS/Backspin"])
         XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
         XCTAssertEqual(plist["KeepAlive"] as? [String: Bool], ["SuccessfulExit": false])
+        XCTAssertEqual(plist["AssociatedBundleIdentifiers"] as? [String], ["test.backspin"])
+        XCTAssertEqual(plist["LimitLoadToSessionType"] as? String, "Aqua")
+        XCTAssertEqual(agent.executable, "/Applications/Backspin.app/Contents/MacOS/Backspin")
         try agent.remove()
         XCTAssertFalse(agent.isInstalled)
+        XCTAssertNil(agent.executable)
+    }
+
+    func testPointsTheAgentAtACopyThatHasMoved() throws {
+        let agent = LaunchAgent(label: "test.backspin", directory: folder)
+        try agent.install(executable: "/Users/me/Applications/Backspin.app/Contents/MacOS/Backspin")
+        XCTAssertTrue(try agent.correct(executable: "/Applications/Backspin.app/Contents/MacOS/Backspin"))
+        XCTAssertEqual(agent.executable, "/Applications/Backspin.app/Contents/MacOS/Backspin")
+
+        // An agent that's already right isn't written again.
+        let marked = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.modificationDate: marked], ofItemAtPath: agent.url.path)
+        XCTAssertFalse(try agent.correct(executable: "/Applications/Backspin.app/Contents/MacOS/Backspin"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: agent.url.path)[.modificationDate] as? Date, marked)
+    }
+
+    func testBringsAnAgentFromAnOlderVersionUpToDate() throws {
+        let agent = LaunchAgent(label: "test.backspin", directory: folder)
+        let executable = "/Applications/Backspin.app/Contents/MacOS/Backspin"
+        let older: NSDictionary = [
+            "Label": "test.backspin", "ProgramArguments": [executable], "RunAtLoad": true,
+            "KeepAlive": ["SuccessfulExit": false], "ProcessType": "Interactive",
+        ]
+        try older.write(to: agent.url)
+        XCTAssertTrue(try agent.correct(executable: executable))
+        let plist = try XCTUnwrap(NSDictionary(contentsOf: agent.url))
+        XCTAssertEqual(plist["AssociatedBundleIdentifiers"] as? [String], ["test.backspin"])
+        XCTAssertFalse(try agent.correct(executable: executable))
+    }
+
+    func testLeavesStartAtLoginOffWhenCorrecting() throws {
+        let agent = LaunchAgent(label: "test.backspin", directory: folder)
+        XCTAssertFalse(try agent.correct(executable: "/Applications/Backspin.app/Contents/MacOS/Backspin"))
+        XCTAssertFalse(agent.isInstalled)
+    }
+
+    func testOnlyAnInstalledAppMayStartAtLogin() {
+        XCTAssertNil(LaunchAgent.problem(withExecutable: "/Applications/Backspin.app/Contents/MacOS/Backspin"))
+        XCTAssertNil(LaunchAgent.problem(withExecutable: "/Users/me/Applications/Backspin.app/Contents/MacOS/Backspin"))
+        let translocated = "/private/var/folders/x1/abc/T/AppTranslocation/1234-5678/d/Backspin.app/Contents/MacOS/Backspin"
+        XCTAssertNotNil(LaunchAgent.problem(withExecutable: translocated))
+        XCTAssertNotNil(LaunchAgent.problem(withExecutable: "/Users/me/src/backspin/.build/release/Backspin"))
     }
 
     func testMovesStartAtLoginToTheNewAgent() throws {
@@ -213,6 +258,28 @@ final class UpdateTests: XCTestCase {
             XCTAssertEqual($0 as? UpdateError, .badSignature)
         }
         XCTAssertEqual(installedVersion(app), "1.3.0")
+    }
+
+    func testRefusesToReplaceAnAppItCantWrite() throws {
+        let app = try makeApp(in: "installed", version: "1.3.0")
+        let update = try zip(makeApp(in: "update", version: "1.4.0"))
+        let parent = app.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: parent.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path) }
+        XCTAssertThrowsError(try Updater.checkReplaceable(app)) {
+            XCTAssertEqual($0 as? UpdateError, .notWritable(app.path))
+        }
+        XCTAssertThrowsError(try Updater.install(zip: update, version: XCTUnwrap(Version("1.4.0")), replacing: app)) {
+            XCTAssertEqual($0 as? UpdateError, .notWritable(app.path))
+        }
+        XCTAssertEqual(installedVersion(app), "1.3.0")
+    }
+
+    func testOnlyReplacesAnAppBundle() throws {
+        let program = folder.appendingPathComponent("Backspin")
+        try Data().write(to: program)
+        XCTAssertThrowsError(try Updater.checkReplaceable(program))
+        XCTAssertNoThrow(try Updater.checkReplaceable(makeApp(in: "installed", version: "1.3.0")))
     }
 
     func testSourceBuildsAreNotDeveloperIDSigned() throws {

@@ -34,13 +34,16 @@ if CommandLine.arguments.contains("--diagnose") {
         eventsOfInterest: scrollMask, callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil)
     if let probe { CFMachPortInvalidate(probe) }
     let legacyRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: legacyBundleID).isEmpty
+    let replaceable = (try? Updater.checkReplaceable(Bundle.main.bundleURL)) != nil
     print("""
         Backspin \(appVersion) at \(Bundle.main.bundlePath)
         Accessibility permission: \(AXIsProcessTrusted() ? "granted" : "not granted")
         Event tap: \(probe == nil ? "unavailable" : "available")
-        Start at Login: \(agent.isInstalled ? "on" : "off")
+        Start at Login: \(agent.isInstalled ? "on, starts \(agent.executable ?? "an unreadable agent")" : "off")\
+        \(LaunchAgent.problem(withExecutable: executablePath).map { " (this copy can't be the one: \($0))" } ?? "")
         Install Updates Automatically: \(autoUpdate ? "on" : "off")\
-        \(Updater.isDeveloperIDSigned(Bundle.main.bundleURL) ? "" : " (source build: can't update itself)")
+        \(Updater.isDeveloperIDSigned(Bundle.main.bundleURL) ? "" : " (source build: can't update itself)")\
+        \(replaceable ? "" : " (can't replace itself where it is)")
         ScrollFlip: \(legacyRunning ? "running" : "not running"), \
         settings \(LegacyMigration.hasSettings(in: legacyBundleID, defaults) ? "present" : "absent"), \
         Start at Login \(legacyAgent.isInstalled ? "on" : "off")
@@ -50,6 +53,10 @@ if CommandLine.arguments.contains("--diagnose") {
 
 if CommandLine.arguments.contains("--install-launch-agent") {
     // Used by install.sh to turn on Start at Login without launching the app.
+    if let problem = LaunchAgent.problem(withExecutable: executablePath) {
+        FileHandle.standardError.write(Data("Couldn't turn on Start at Login: \(problem)\n".utf8))
+        exit(1)
+    }
     try agent.install(executable: executablePath)
     exit(0)
 }
@@ -124,6 +131,11 @@ func migrateFromScrollFlip() {
     run("/usr/bin/tccutil", "reset", "Accessibility", legacyBundleID)
 
     LegacyMigration.moveSettings(from: legacyBundleID, to: defaults)
+    if let problem = LaunchAgent.problem(withExecutable: executablePath) {
+        // ScrollFlip's login item stays until a copy that can take it over is opened.
+        log("Left ScrollFlip's Start at Login in place: \(problem)")
+        return
+    }
     do {
         try LegacyMigration.moveLaunchAgent(from: legacyAgent, to: agent, executable: executablePath)
     } catch {
@@ -343,6 +355,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             if startsAtLogin {
                 try agent.remove()
+            } else if let problem = LaunchAgent.problem(withExecutable: executablePath) {
+                log("Couldn't turn on start at login: \(problem)")
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = "Backspin can't start at login from here"
+                alert.informativeText = problem
+                alert.runModal()
+                return
             } else {
                 try agent.install(executable: executablePath)
             }
@@ -434,8 +454,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-// Keep the login item pointing at this copy if the app has moved.
-if startsAtLogin { try? agent.install(executable: executablePath) }
+// Keep the login item pointing at this copy if the app has moved, unless this copy is one the
+// login item mustn't start: one macOS runs from a temporary location, or a bare program.
+if startsAtLogin {
+    if let problem = LaunchAgent.problem(withExecutable: executablePath) {
+        log("Left Start at Login starting \(agent.executable ?? "an unreadable agent"): \(problem)")
+    } else {
+        let previous = agent.executable
+        do {
+            if try agent.correct(executable: executablePath) {
+                log("Start at Login now starts \(executablePath)\(previous.map { $0 == executablePath ? "" : " instead of \($0)" } ?? "")")
+            }
+        } catch {
+            log("Couldn't update Start at Login: \(error)")
+        }
+    }
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
